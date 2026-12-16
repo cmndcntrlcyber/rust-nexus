@@ -866,6 +866,82 @@ pub async fn start_health_monitor(
     Ok(())
 }
 
+// ── Stub commands — UI-side components pending backend implementation ──────────
+//
+// These three commands back operator-console UI components (approval queue,
+// steering panel, chat input bar) whose full backend wiring is not yet built.
+// They are registered in `main.rs`'s `generate_handler!`, so they MUST exist
+// and carry `#[tauri::command]` or the entire console fails to compile. Each
+// performs minimal input validation and logs the request, giving the UI a
+// working, honest contract until the real backend lands.
+
+/// Response returned by [`steer_agent`]. The frontend reads the `message` field.
+#[derive(Debug, Clone, Serialize)]
+pub struct SteerResponse {
+    /// Human-readable acknowledgement shown in the steering panel.
+    pub message: String,
+    /// Echo of the requested action (e.g. "pause", "resume", "redirect").
+    pub action: String,
+}
+
+/// Submit an operator approval decision for a pending agent action.
+///
+/// Stub: validates the approval id and records the decision. A real approval
+/// pipeline (A2A dual-auth gate) will replace the body; the signature is stable.
+#[tauri::command]
+pub async fn submit_approval(
+    approval_id: String,
+    approved: bool,
+    reason: String,
+) -> Result<(), String> {
+    if approval_id.trim().is_empty() {
+        return Err("approval_id must not be empty".into());
+    }
+    info!(approval_id = %approval_id, approved, reason = %reason, "operator approval recorded (stub)");
+    Ok(())
+}
+
+/// Issue a mid-task steering instruction to a live agent.
+///
+/// Stub: validates inputs and echoes an acknowledgement. The real backend will
+/// route the instruction over the A2A control plane.
+#[tauri::command]
+pub async fn steer_agent(
+    agent_id: String,
+    task_id: String,
+    action: String,
+    instruction: String,
+) -> Result<SteerResponse, String> {
+    if agent_id.trim().is_empty() {
+        return Err("agent_id must not be empty".into());
+    }
+    if action.trim().is_empty() {
+        return Err("action must not be empty".into());
+    }
+    info!(agent_id = %agent_id, task_id = %task_id, action = %action, instruction = %instruction, "agent steering accepted (stub)");
+    Ok(SteerResponse {
+        message: format!("steering '{action}' accepted for agent {agent_id} (stub)"),
+        action,
+    })
+}
+
+/// Send a chat message from the console to the agent/harness chat channel.
+///
+/// Stub: validates content and returns an acknowledgement string. The real
+/// backend will forward the message to the harness session.
+#[tauri::command]
+pub async fn send_chat_message(
+    mode: String,
+    content: String,
+    session_id: String,
+) -> Result<String, String> {
+    if content.trim().is_empty() {
+        return Err("content must not be empty".into());
+    }
+    info!(mode = %mode, session_id = %session_id, len = content.len(), "chat message accepted (stub)");
+    Ok(format!("queued {} char(s) in '{mode}' mode (stub)", content.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -971,6 +1047,78 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         assert!(rt.block_on(switch_tab(15)).is_err());
         assert!(rt.block_on(switch_tab(99)).is_err());
+    }
+
+    // ── Stub command regression tests ─────────────────────────────────────────
+    // Guard that the three UI-facing stub commands exist with the signatures
+    // main.rs registers (added to generate_handler! in v3.8 WS3) and behave
+    // sensibly. Prevents recurrence of the "could not find __cmd__*" build break.
+
+    #[test]
+    fn test_submit_approval_accepts_decision() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        assert!(rt
+            .block_on(submit_approval("appr-1".into(), true, String::new()))
+            .is_ok());
+        assert!(rt
+            .block_on(submit_approval("appr-2".into(), false, "denied".into()))
+            .is_ok());
+    }
+
+    #[test]
+    fn test_submit_approval_rejects_empty_id() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        assert!(rt
+            .block_on(submit_approval("  ".into(), true, String::new()))
+            .is_err());
+    }
+
+    #[test]
+    fn test_steer_agent_echoes_action() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let resp = rt
+            .block_on(steer_agent(
+                "agent-1".into(),
+                String::new(),
+                "pause".into(),
+                String::new(),
+            ))
+            .expect("valid steer request");
+        assert_eq!(resp.action, "pause");
+        assert!(resp.message.contains("pause"));
+        assert!(resp.message.contains("agent-1"));
+    }
+
+    #[test]
+    fn test_steer_agent_rejects_empty_action_or_agent() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        assert!(rt
+            .block_on(steer_agent("agent-1".into(), String::new(), "".into(), String::new()))
+            .is_err());
+        assert!(rt
+            .block_on(steer_agent("".into(), String::new(), "pause".into(), String::new()))
+            .is_err());
+    }
+
+    #[test]
+    fn test_send_chat_message_acknowledges() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let ack = rt
+            .block_on(send_chat_message(
+                "chat".into(),
+                "hello world".into(),
+                "sess-1".into(),
+            ))
+            .expect("non-empty content accepted");
+        assert!(ack.contains("chat"));
+    }
+
+    #[test]
+    fn test_send_chat_message_rejects_empty_content() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        assert!(rt
+            .block_on(send_chat_message("chat".into(), "   ".into(), "sess-1".into()))
+            .is_err());
     }
 
     #[test]
