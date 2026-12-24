@@ -10,6 +10,12 @@ User=nexus
 Group=nexus
 
 # Filesystem layout per docs/deployment/production.md.
+# systemd creates /var/lib/nexus and chowns it (recursively on systemd >= 243)
+# to User=/Group= on every start — so the server identity
+# (/var/lib/nexus/server-identity.bin) is always service-owned and readable, with
+# no manual chown, on any host/user. Portable self-heal for identity ownership.
+StateDirectory=nexus
+StateDirectoryMode=0700
 WorkingDirectory=/var/lib/nexus
 ExecStart=/usr/local/bin/nexus-server --config /etc/nexus/nexus.toml
 EnvironmentFile=/etc/nexus/server.env

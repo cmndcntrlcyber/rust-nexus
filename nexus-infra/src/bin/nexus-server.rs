@@ -439,8 +439,9 @@ fn run_pki_agent(
 
 fn run_serve(config_path: Option<PathBuf>) -> ExitCode {
     let resolved = config_path.unwrap_or_else(default_config_path);
+    let config_present = resolved.exists();
 
-    let cfg = match load_serve_config(&resolved) {
+    let cfg = match resolve_serve_config(&resolved) {
         Ok(c) => c,
         Err(err) => {
             eprintln!(
@@ -452,6 +453,15 @@ fn run_serve(config_path: Option<PathBuf>) -> ExitCode {
     };
 
     init_tracing();
+
+    if !config_present {
+        warn!(
+            path = %resolved.display(),
+            bind = %cfg.a2a.bind,
+            identity_path = %cfg.a2a.identity_path,
+            "config file not found — starting on built-in defaults"
+        );
+    }
 
     let bind: SocketAddr = match cfg.a2a.bind.parse() {
         Ok(a) => a,
@@ -636,25 +646,69 @@ fn init_tracing() {
         .try_init();
 }
 
-#[derive(Debug, Deserialize)]
+// Container-level `#[serde(default)]` + `Default` impls give per-field defaults:
+// a missing `[a2a]` section, a missing field, or an entirely absent config file
+// all resolve to sane built-ins rather than a hard error. This is the core
+// self-healing property — the server starts on defaults instead of crash-looping
+// when a prerequisite is merely absent.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 struct ServeConfig {
     a2a: A2aSection,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(default)]
 struct A2aSection {
     bind: String,
-    #[serde(default)]
     insecure_network: bool,
     identity_path: String,
 }
 
-fn load_serve_config(path: &Path) -> anyhow::Result<ServeConfig> {
+impl Default for A2aSection {
+    fn default() -> Self {
+        Self {
+            bind: default_bind(),
+            insecure_network: false,
+            identity_path: default_identity_path(),
+        }
+    }
+}
+
+fn default_bind() -> String {
+    "0.0.0.0:50052".to_string()
+}
+
+/// Default identity location. Honors the `STATE_DIRECTORY` systemd injects for a
+/// unit with `StateDirectory=` (a service-owned, writable dir created on every
+/// start, on any host/user — portable to customer environments); falls back to
+/// `/var/lib/nexus` for bare-metal / non-systemd launches. `STATE_DIRECTORY` may
+/// be a colon-separated list, so take the first entry.
+fn default_identity_path() -> String {
+    let dir = std::env::var("STATE_DIRECTORY")
+        .ok()
+        .and_then(|s| s.split(':').next().map(str::to_string))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "/var/lib/nexus".to_string());
+    format!("{}/server-identity.bin", dir.trim_end_matches('/'))
+}
+
+/// Resolve the serve config. A **missing** file is non-fatal — the server starts
+/// on built-in defaults. A file that is present but **malformed** is a genuine
+/// operator error and returns `Err` (the caller exits non-zero; the unit's
+/// StartLimit then stops it cleanly instead of looping). A present-but-unreadable
+/// file (e.g. permissions) likewise returns `Err`.
+fn resolve_serve_config(path: &Path) -> anyhow::Result<ServeConfig> {
     use anyhow::Context;
-    let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
-    let cfg: ServeConfig =
-        toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
-    Ok(cfg)
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let cfg: ServeConfig =
+                toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+            Ok(cfg)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ServeConfig::default()),
+        Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
+    }
 }
 
 fn default_config_path() -> PathBuf {
@@ -663,4 +717,73 @@ fn default_config_path() -> PathBuf {
         return etc;
     }
     PathBuf::from("./nexus.toml")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_config_file_yields_defaults() {
+        let p = Path::new("/nonexistent/nexus-server-test/nexus.toml");
+        let cfg = resolve_serve_config(p).expect("a missing config file must not error");
+        assert_eq!(cfg.a2a.bind, "0.0.0.0:50052");
+        assert!(!cfg.a2a.insecure_network);
+        assert!(cfg.a2a.identity_path.ends_with("/server-identity.bin"));
+    }
+
+    #[test]
+    fn empty_config_file_yields_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("empty.toml");
+        std::fs::write(&p, "").unwrap();
+        let cfg = resolve_serve_config(&p).unwrap();
+        assert_eq!(cfg.a2a.bind, "0.0.0.0:50052");
+        assert!(cfg.a2a.identity_path.ends_with("/server-identity.bin"));
+    }
+
+    #[test]
+    fn full_config_is_parsed() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("nexus.toml");
+        std::fs::write(
+            &p,
+            "[a2a]\nbind = \"127.0.0.1:6000\"\ninsecure_network = true\nidentity_path = \"/tmp/id.bin\"\n",
+        )
+        .unwrap();
+        let cfg = resolve_serve_config(&p).unwrap();
+        assert_eq!(cfg.a2a.bind, "127.0.0.1:6000");
+        assert!(cfg.a2a.insecure_network);
+        assert_eq!(cfg.a2a.identity_path, "/tmp/id.bin");
+    }
+
+    #[test]
+    fn partial_a2a_section_fills_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("partial.toml");
+        // Only `bind` is set; the other fields must fall back to defaults.
+        std::fs::write(&p, "[a2a]\nbind = \"0.0.0.0:7000\"\n").unwrap();
+        let cfg = resolve_serve_config(&p).unwrap();
+        assert_eq!(cfg.a2a.bind, "0.0.0.0:7000");
+        assert!(!cfg.a2a.insecure_network);
+        assert!(cfg.a2a.identity_path.ends_with("/server-identity.bin"));
+    }
+
+    #[test]
+    fn malformed_config_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("bad.toml");
+        std::fs::write(&p, "this = = not valid [[[ toml").unwrap();
+        assert!(
+            resolve_serve_config(&p).is_err(),
+            "a malformed config must be a hard error, not a silent default"
+        );
+    }
+
+    #[test]
+    fn identity_default_shape_is_state_dir_relative() {
+        // Bare-metal fallback shape (no STATE_DIRECTORY mutation — tests share a
+        // process, so we assert the invariant rather than toggling env).
+        assert!(default_identity_path().ends_with("/server-identity.bin"));
+    }
 }
