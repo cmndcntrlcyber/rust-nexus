@@ -38,7 +38,7 @@ pub use config::{
     ChallengeType, CloudflareConfig, DomainConfig, GrpcServerConfig, LetsEncryptConfig,
     NexusConfig, OriginCertConfig, SubdomainPattern,
 };
-pub use domain_manager::DomainManager;
+pub use domain_manager::{DomainManager, ResolvedSubdomain, ServiceType};
 pub use grpc_client::GrpcClient;
 pub use grpc_server::GrpcServer;
 pub use letsencrypt::CertificateManager;

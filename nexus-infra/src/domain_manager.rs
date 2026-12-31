@@ -529,6 +529,172 @@ impl DomainManager {
     }
 }
 
+// -----------------------------------------------------------------
+// v3.8 — service-prefixed subdomain routing (Phase 3g).
+//
+// Pattern: `{service}-{slug}.{domain_root}`
+// Services: rtpi, desktop, chat, transfer
+// -----------------------------------------------------------------
+
+/// Services that each receive a dedicated subdomain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ServiceType {
+    /// Real-time protocol interface.
+    Rtpi,
+    /// Desktop remote access.
+    Desktop,
+    /// Messaging / chat channel.
+    Chat,
+    /// File transfer endpoint.
+    Transfer,
+}
+
+impl ServiceType {
+    /// Label used in the subdomain prefix.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::Rtpi => "rtpi",
+            Self::Desktop => "desktop",
+            Self::Chat => "chat",
+            Self::Transfer => "transfer",
+        }
+    }
+
+    /// All service variants.
+    pub const ALL: [ServiceType; 4] = [
+        ServiceType::Rtpi,
+        ServiceType::Desktop,
+        ServiceType::Chat,
+        ServiceType::Transfer,
+    ];
+
+    /// Parse the service prefix from a subdomain label (e.g. `"chat"` from
+    /// `"chat-a1b2c3"`).
+    pub fn from_prefix(s: &str) -> Option<Self> {
+        match s {
+            "rtpi" => Some(Self::Rtpi),
+            "desktop" => Some(Self::Desktop),
+            "chat" => Some(Self::Chat),
+            "transfer" => Some(Self::Transfer),
+            _ => None,
+        }
+    }
+}
+
+/// Resolved subdomain information.
+#[derive(Debug, Clone)]
+pub struct ResolvedSubdomain {
+    /// Which service this subdomain serves.
+    pub service: ServiceType,
+    /// The deployment slug.
+    pub slug: String,
+    /// The full domain name.
+    pub full_domain: String,
+}
+
+impl DomainManager {
+    /// Create a set of service-prefixed subdomains for `slug`.
+    ///
+    /// Produces 4 DNS records: `rtpi-{slug}.{root}`, `desktop-{slug}.{root}`,
+    /// `chat-{slug}.{root}`, `transfer-{slug}.{root}`.
+    pub async fn create_subdomains(&self, slug: &str) -> InfraResult<Vec<ActiveDomain>> {
+        let public_ip = self
+            .current_ip
+            .read()
+            .await
+            .as_ref()
+            .ok_or_else(|| InfraError::ConfigError("Public IP not detected".to_string()))?
+            .clone();
+
+        let base_domain = self.cloudflare.config().domain.clone();
+        let mut created = Vec::with_capacity(4);
+
+        for svc in ServiceType::ALL {
+            let subdomain = format!("{}-{}", svc.prefix(), slug);
+            let full_domain = format!("{}.{}", subdomain, base_domain);
+
+            info!("Creating service subdomain: {}", full_domain);
+
+            let dns_record = self
+                .cloudflare
+                .create_c2_subdomain(&subdomain, &public_ip)
+                .await?;
+
+            let health = DomainHealth {
+                domain: full_domain.clone(),
+                status: DomainStatus::Active,
+                last_check: Utc::now(),
+                response_time_ms: None,
+                error_count: 0,
+                success_count: 0,
+                uptime_percentage: 100.0,
+            };
+
+            let active = ActiveDomain {
+                subdomain: subdomain.clone(),
+                full_domain: full_domain.clone(),
+                ip_address: public_ip.clone(),
+                created_at: Utc::now(),
+                dns_record_id: dns_record.id.clone(),
+                health: health.clone(),
+            };
+
+            self.active_domains
+                .write()
+                .await
+                .insert(subdomain, active.clone());
+            self.domain_health
+                .write()
+                .await
+                .insert(full_domain, health);
+
+            created.push(active);
+        }
+
+        info!("Created {} service subdomains for slug '{}'", created.len(), slug);
+        Ok(created)
+    }
+
+    /// Resolve a hostname to its service type and slug.
+    ///
+    /// Expects pattern `{service}-{slug}.{domain_root}`. Returns `None`
+    /// if the hostname doesn't match a known service prefix.
+    pub fn resolve_subdomain(&self, host: &str) -> Option<ResolvedSubdomain> {
+        // Strip the domain root suffix to get the subdomain label.
+        let base = &self.config.primary_domains.first()?;
+        let label = host.strip_suffix(&format!(".{}", base))?;
+
+        // Split on the first hyphen: `"chat-a1b2c3"` → `("chat", "a1b2c3")`.
+        let (prefix, slug) = label.split_once('-')?;
+        let service = ServiceType::from_prefix(prefix)?;
+
+        Some(ResolvedSubdomain {
+            service,
+            slug: slug.to_string(),
+            full_domain: host.to_string(),
+        })
+    }
+
+    /// Rotate the service subdomains for `slug`.
+    ///
+    /// Removes the existing subdomains and creates fresh ones. Useful when
+    /// a slug's IP or DNS footprint needs to change.
+    pub async fn rotate_subdomains(&self, slug: &str) -> InfraResult<Vec<ActiveDomain>> {
+        info!("Rotating service subdomains for slug '{}'", slug);
+
+        // Remove existing subdomains for this slug.
+        for svc in ServiceType::ALL {
+            let subdomain = format!("{}-{}", svc.prefix(), slug);
+            if let Err(e) = self.remove_domain(&subdomain).await {
+                warn!("Failed to remove {} during rotation: {}", subdomain, e);
+            }
+        }
+
+        // Create fresh subdomains.
+        self.create_subdomains(slug).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,5 +751,26 @@ mod tests {
         assert_eq!(domain.subdomain, "test123");
         assert_eq!(domain.ip_address, "192.168.1.1");
         assert!(domain.dns_record_id.is_some());
+    }
+
+    #[test]
+    fn test_service_type_prefix_roundtrip() {
+        for svc in ServiceType::ALL {
+            let parsed = ServiceType::from_prefix(svc.prefix());
+            assert_eq!(parsed, Some(svc));
+        }
+        assert_eq!(ServiceType::from_prefix("unknown"), None);
+    }
+
+    #[test]
+    fn test_service_subdomain_format() {
+        let slug = "a1b2c3";
+        for svc in ServiceType::ALL {
+            let sub = format!("{}-{}", svc.prefix(), slug);
+            assert!(sub.starts_with(svc.prefix()));
+            assert!(sub.ends_with(slug));
+        }
+        assert_eq!(format!("{}-{}", ServiceType::Chat.prefix(), slug), "chat-a1b2c3");
+        assert_eq!(format!("{}-{}", ServiceType::Transfer.prefix(), slug), "transfer-a1b2c3");
     }
 }

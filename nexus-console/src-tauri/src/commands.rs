@@ -337,3 +337,20 @@ pub fn audit_log_verify(records: Vec<AuditRecord>) -> Result<Option<usize>, Stri
 fn _hex_lower_used_for_shell_sessions(b: &[u8]) -> String {
     hex_lower(b)
 }
+
+// ---------------------------------------------------------------------
+// v3.8 — Tab switching (Phase 3a).
+// ---------------------------------------------------------------------
+
+/// Switch the active console tab by 1-based index (1–4).
+///
+/// Returns the validated index on success. The frontend uses this as
+/// a coordination point; the backend may also emit a `switch-tab`
+/// event for programmatic navigation.
+#[tauri::command]
+pub fn switch_tab(index: u32) -> Result<u32, String> {
+    if !(1..=4).contains(&index) {
+        return Err(format!("invalid tab index {index}: must be 1\u{2013}4"));
+    }
+    Ok(index)
+}
