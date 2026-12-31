@@ -38,8 +38,10 @@ html, body {
 .connect-dialog .status { margin-top: 16px; min-height: 18px; color: var(--fg-muted); font-size: 12px; }
 
 .root.connected {
-    display: grid; grid-template-columns: 280px 1fr; grid-template-rows: 1fr 32px;
-    grid-template-areas: "agents terminal" "status status"; height: 100vh;
+    display: grid; grid-template-columns: 280px 1fr;
+    grid-template-rows: auto 1fr 32px;
+    grid-template-areas: "agents tab-bar" "agents tab-content" "status status";
+    height: 100vh;
 }
 .agent-list { grid-area: agents; background: var(--bg-elevated); border-right: 1px solid var(--border); padding: 12px 0; overflow-y: auto; }
 .agent-list h2 { margin: 0 16px 4px; font-size: 12px; text-transform: uppercase; color: var(--fg-muted); }
@@ -52,10 +54,79 @@ html, body {
 .agent-list .os { font-size: 11px; color: var(--fg-muted); }
 .agent-list .peer { font-family: ui-monospace, monospace; font-size: 10px; color: var(--fg-muted); }
 
-.terminal-pane { grid-area: terminal; padding: 8px; overflow: hidden; display: flex; }
+.terminal-pane { padding: 8px; overflow: hidden; display: flex; width: 100%; height: 100%; }
 #terminal-host { width: 100%; height: 100%; background: #000; border-radius: 4px; }
 .empty-terminal { width: 100%; display: grid; place-items: center; color: var(--fg-muted); font-size: 13px; padding: 24px; text-align: center; }
 
 .status-bar { grid-area: status; background: var(--bg-elevated); border-top: 1px solid var(--border); padding: 0 12px; display: flex; align-items: center; gap: 12px; color: var(--fg-muted); font-size: 11px; font-family: ui-monospace, monospace; }
 .status-bar .insecure { color: var(--insecure); font-weight: 700; }
 .status-bar .secure { color: var(--secure); font-weight: 600; }
+
+/* ── Tab bar (Phase 3a) ───────────────────────────────────────── */
+.tab-bar { grid-area: tab-bar; display: flex; gap: 0; background: var(--bg-elevated); border-bottom: 1px solid var(--border); padding: 0 8px; }
+.tab-button { padding: 8px 16px; background: none; border: none; border-bottom: 2px solid transparent; color: var(--fg-muted); font-family: inherit; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; cursor: pointer; transition: color 0.15s, border-color 0.15s; }
+.tab-button:hover { color: var(--fg); background: var(--bg-elevated-2); }
+.tab-button.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+.tab-content { grid-area: tab-content; position: relative; overflow: hidden; }
+.tab-panel { position: absolute; inset: 0; overflow: hidden; }
+
+/* ── Audit log viewer ─────────────────────────────────────────── */
+.audit-log-viewer { width: 100%; height: 100%; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; }
+.audit-log-viewer h2 { margin: 0 0 12px; font-size: 14px; color: var(--fg); }
+.filter-row { display: flex; gap: 12px; align-items: flex-end; margin-bottom: 12px; flex-wrap: wrap; }
+.filter-row label { font-size: 11px; color: var(--fg-muted); text-transform: uppercase; }
+.filter-row input { display: block; margin-top: 4px; padding: 6px 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; color: var(--fg); font-family: inherit; font-size: 12px; width: 140px; }
+.filter-row input:focus { outline: none; border-color: var(--accent); }
+.filter-row button { padding: 6px 14px; background: var(--accent); color: var(--bg); border: none; border-radius: 4px; font-weight: 600; font-size: 12px; cursor: pointer; }
+.filter-row button:hover:not(:disabled) { background: var(--accent-bright); }
+.filter-row button:disabled { opacity: 0.5; cursor: not-allowed; }
+.verify-status { font-size: 12px; margin: 4px 0; }
+.record-count { font-size: 11px; color: var(--fg-muted); margin: 4px 0 8px; }
+.audit-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.audit-table th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); color: var(--fg-muted); font-size: 11px; text-transform: uppercase; }
+.audit-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.audit-table .hash { font-family: ui-monospace, monospace; font-size: 10px; color: var(--fg-muted); }
+.error { color: var(--insecure); font-size: 12px; }
+
+/* ── File transfer tab (Phase 3c) ─────────────────────────────── */
+.file-transfer-tab { width: 100%; height: 100%; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; }
+.file-transfer-tab h2 { margin: 0 0 12px; font-size: 14px; color: var(--fg); }
+.drop-zone { border: 2px dashed var(--border); border-radius: 8px; padding: 48px; text-align: center; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.drop-zone.hover { border-color: var(--accent); background: rgba(94, 234, 212, 0.05); }
+.drop-label { color: var(--fg); font-size: 14px; margin: 0; }
+.drop-hint { color: var(--fg-muted); font-size: 12px; margin: 8px 0 0; }
+.empty-transfers { color: var(--fg-muted); font-size: 13px; text-align: center; padding: 24px; }
+.transfer-table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 12px; }
+.transfer-table th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); color: var(--fg-muted); font-size: 11px; text-transform: uppercase; }
+.transfer-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.transfer-table .filename { font-family: ui-monospace, monospace; }
+.transfer-table .hash { font-family: ui-monospace, monospace; font-size: 10px; color: var(--fg-muted); }
+.progress-bar { width: 100%; height: 6px; background: var(--bg); border-radius: 3px; overflow: hidden; min-width: 60px; }
+.progress-fill { height: 100%; background: var(--accent); border-radius: 3px; transition: width 0.3s; }
+.sig-valid { color: var(--secure); font-weight: 600; }
+.sig-invalid { color: var(--insecure); font-weight: 700; }
+.sig-pending { color: var(--fg-muted); }
+
+/* ── Messaging tab (Phase 3e) ─────────────────────────────────── */
+.messaging-tab { width: 100%; height: 100%; display: grid; grid-template-columns: 180px 1fr; }
+.channel-sidebar { background: var(--bg-elevated); border-right: 1px solid var(--border); padding: 12px 0; overflow-y: auto; }
+.channel-sidebar h3 { margin: 0 12px 8px; font-size: 11px; text-transform: uppercase; color: var(--fg-muted); }
+.channel-sidebar ul { list-style: none; margin: 0; padding: 0; }
+.channel-sidebar li { padding: 8px 12px; cursor: pointer; font-size: 13px; border-left: 3px solid transparent; }
+.channel-sidebar li:hover { background: var(--bg-elevated-2); }
+.channel-sidebar li.active { background: var(--selected); border-left-color: var(--accent); color: var(--accent); }
+.message-area { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+.message-header { padding: 8px 16px; border-bottom: 1px solid var(--border); }
+.message-header h2 { margin: 0; font-size: 14px; color: var(--fg); }
+.message-list { flex: 1; overflow-y: auto; padding: 12px 16px; }
+.chat-message { margin-bottom: 12px; }
+.msg-sender { font-weight: 600; color: var(--accent); font-size: 12px; }
+.msg-time { color: var(--fg-muted); font-size: 11px; margin-left: 8px; }
+.msg-body { margin: 4px 0 0; font-size: 13px; line-height: 1.4; }
+.empty-messages { color: var(--fg-muted); font-size: 13px; text-align: center; padding: 24px; }
+.message-input { display: flex; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); background: var(--bg-elevated); }
+.message-input input { flex: 1; padding: 8px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; color: var(--fg); font-family: inherit; font-size: 13px; }
+.message-input input:focus { outline: none; border-color: var(--accent); }
+.message-input button { padding: 8px 16px; background: var(--accent); color: var(--bg); border: none; border-radius: 4px; font-weight: 600; cursor: pointer; }
+.message-input button:hover { background: var(--accent-bright); }

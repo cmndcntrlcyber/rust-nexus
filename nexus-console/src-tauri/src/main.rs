@@ -26,6 +26,8 @@ fn main() {
             commands::audit_log_tail,
             commands::audit_log_filter,
             commands::audit_log_verify,
+            // v3.8 — tab switching (Phase 3a).
+            commands::switch_tab,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
