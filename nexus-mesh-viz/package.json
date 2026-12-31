@@ -1,0 +1,17 @@
+{
+  "name": "nexus-mesh-viz",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Three.js InstancedMesh visualization for nexus-mesh P2P topology",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}

@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>nexus-mesh topology</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0b1020; }
+    canvas { display: block; }
+    #hud { position: fixed; top: 12px; left: 12px; color: #8b95a7; font: 12px/1.4 ui-monospace, monospace; pointer-events: none; }
+    #hud span { color: #5eead4; }
+  </style>
+</head>
+<body>
+  <div id="hud">nodes: <span id="node-count">0</span> &middot; fps: <span id="fps">0</span></div>
+  <script type="module" src="/src/mesh-viz.js"></script>
+</body>
+</html>
